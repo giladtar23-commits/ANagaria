@@ -132,6 +132,9 @@ body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-ro
   .stage .tools { left: 12px; right: 12px; transform: none; max-width: none; border-radius: var(--r-card); bottom: 36px; }
   .dock-btn { padding: 0 10px; font-size: 13px; }
   .stage .issues, .stage .build-caption { bottom: 140px; }
+  .build-bar { padding: 10px 12px; gap: 6px; }
+  .build-steps li:not([aria-current]) { display: none; }  /* the current step only; all steps are announced */
+  .build-title { font-size: 15px; }
 }
 @media (max-width: 860px) {
   body.designer { height: auto; overflow: auto; }
