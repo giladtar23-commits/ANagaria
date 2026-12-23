@@ -99,10 +99,15 @@ function stepSummary({ data, issues, quote, materials, locked, admin, orderMode,
     status = `<div class="alert">אין כרגע מחיר לעיצוב הזה, ולכן אי אפשר לשלוח אותו. נסו חומר אחר או פנו לנגריה.</div>`;
   } else {
     status = `<div class="ok-note"><strong>תקין ומוכן.</strong><p class="small">הנגר יבדוק את העיצוב ואת המידות. משלמים רק אחרי שהנגר מאשר.</p>
-      <button class="btn primary" data-act="submit">שליחה לבדיקת הנגר</button></div>`;
+      <div class="buy-row"><button class="btn primary" data-act="submit">שליחה לבדיקת הנגר</button>
+        <button class="btn" data-act="demo-buy">רכישה לדוגמה</button></div></div>`;
   }
   const catalog = admin && !orderMode ? `<div class="section"><button class="btn" data-act="catalog-save">שמירה כדגם בקטלוג</button></div>` : "";
-  return `<h1>סיכום</h1><div class="section">${status}</div>
+  // "How it gets to you": a preview of packing and delivery, for any design that can be built.
+  const journey = orderMode ? "" : `<div class="section journey-card"><h2>איך זה מגיע אליכם</h2>
+    <p class="small">מפרקים ללוחות, אורזים בנגריה, ומשאית מביאה את הקרטון עד הדלת.</p>
+    <button class="btn" data-act="journey">צפייה במסע של הארון</button></div>`;
+  return `<h1 tabindex="-1">סיכום</h1><div class="section">${status}</div>${journey}
     <div class="section"><h2>מפרט</h2>${specTable(specRows(data, materials))}</div>${catalog}
     <p class="small">מחיר כולל: <span class="price">${money(quote.total, quote.currency)}</span></p>`;
 }

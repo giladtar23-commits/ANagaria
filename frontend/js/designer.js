@@ -234,6 +234,8 @@ document.addEventListener("click", (e) => {
     case "submit": return submit();
     case "revise": return revise();
     case "catalog-save": return saveToCatalog();
+    case "journey": return startShow("journey", t);
+    case "demo-buy": return demoBuy(t);
   }
 });
 
@@ -245,9 +247,18 @@ document.addEventListener("change", (e) => {
 $("#doors-btn").addEventListener("click", () => { S = { ...S, doorsOpen: !S.doorsOpen }; viewer.setDoors(S.doorsOpen); render(); });
 $("#fit-btn").addEventListener("click", () => viewer.fit());
 
-// "How it's built" (task 4): the wardrobe moves into the workshop and builds itself, step after step.
+// Two shows in the 3D view share one step bar: "how it's built" (task 4: the wardrobe builds itself in the
+// workshop) and "how it gets to you" (taken apart, packed and driven to the customer's door).
 const ORDER = STAGES.join(", ");
-let captionTimer, building = false, lastIndex = -1, fullByBuild = false, quietFull = false;
+const SHOWS = {
+  build: { where: "הנגריה · שולחן ההרכבה", label: "הרכבה בנגריה", done: "הארון מוכן. אפשר לסובב אותו, לצפות שוב או לצאת.",
+           doneSay: "הארון הורכב במלואו.", exitSay: "יצאתם מהנגריה. הארון מוצג במלואו.",
+           paused: "ההרכבה מושהית", resumed: "ההרכבה ממשיכה" },
+  journey: { where: "הנגריה · משלוח עד הבית", label: "המסע של הארון אליכם", done: "הארון אצלכם. אפשר לצפות שוב או לחזור לעיצוב.",
+             doneSay: "הקרטון נמסר עד הדלת.", exitSay: "חזרתם לעיצוב. הארון מוצג במלואו.",
+             paused: "המסע מושהה", resumed: "המסע ממשיך" },
+};
+let captionTimer, show = null, opener = null, lastIndex = -1, fullByBuild = false, quietFull = false;
 function caption(text, hideAfter = 0) {
   const el = $("#build-caption");
   clearTimeout(captionTimer);
@@ -256,56 +267,81 @@ function caption(text, hideAfter = 0) {
   if (hideAfter) captionTimer = setTimeout(() => { el.hidden = true; }, hideAfter);
 }
 function onBuildStep(step) {
-  const bar = $("#build-bar");
-  if (!step) {  // left the workshop
-    const wasBuilding = building;
-    building = false;
+  const bar = $("#build-bar"), info = SHOWS[show || "build"];
+  if (!step) {  // the show ended
+    const wasOn = show !== null;
+    show = null;
     lastIndex = -1;
     bar.hidden = true;
     $("#describe").hidden = false;
     $("#build-btn").textContent = "איך זה נבנה";
     $("#build-btn").setAttribute("aria-expanded", "false");
-    if (fullByBuild && document.fullscreenElement) { quietFull = true; document.exitFullscreen().catch(() => {}); }
+    // Focus goes back to the button that started the show. The panel may have been redrawn meanwhile, so find
+    // the same button again by what it does; and only after full screen has closed, which moves focus itself.
+    const refocus = () => {
+      if (!wasOn) return;
+      const back = opener?.isConnected ? opener : opener?.dataset.act && $(`[data-act="${opener.dataset.act}"]`);
+      (back || $("#build-btn")).focus();
+    };
+    if (wasOn) announce(info.exitSay);
+    if (fullByBuild && document.fullscreenElement) {
+      quietFull = true;
+      document.exitFullscreen().then(() => requestAnimationFrame(refocus), refocus);
+    } else refocus();
     fullByBuild = false;
-    if (wasBuilding) { announce("יצאתם מהנגריה. הארון מוצג במלואו."); $("#build-btn").focus(); }
     return;
   }
-  building = true;
   bar.hidden = false;
+  bar.setAttribute("aria-label", info.label);
+  $("#build-where").textContent = info.where;
   $("#describe").hidden = true;  // the step bar takes its place; the steps are announced instead
   $("#build-steps").innerHTML = step.names.map((n, i) => {
     const current = i === step.index && !step.done;
     return `<li${current ? ' aria-current="step"' : ""} class="${i < step.index || step.done ? "done" : ""}"><span class="n">${i + 1}</span>${esc(n)}</li>`;
   }).join("");
-  $("#build-title").textContent = step.done ? "הארון מוכן. אפשר לסובב אותו, לצפות שוב או לצאת." : step.title;
+  $("#build-title").textContent = step.done ? info.done : step.title;
   const pause = $("#build-pause");
   pause.hidden = step.done;
   pause.textContent = step.paused ? "המשך" : "השהיה";
-  if (step.done) announce("הארון הורכב במלואו.");
+  if (step.done) announce(info.doneSay);
   else if (step.index !== lastIndex) announce(`שלב ${step.index + 1} מתוך ${step.count}: ${step.name}. ${step.title}.`);
-  else announce(step.paused ? "ההרכבה מושהית" : "ההרכבה ממשיכה");
+  else announce(step.paused ? info.paused : info.resumed);
   lastIndex = step.done ? -1 : step.index;
 }
-$("#build-btn").addEventListener("click", async () => {
+
+/** Starts a show from the button `from` (focus returns there at the end). Full screen, asked for in the click. */
+async function startShow(kind, from) {
   if (!viewer) return;
-  if (viewer.assembling) return viewer.finishAssembly();
+  if (viewer.assembling) viewer.finishAssembly();
   if (S.explode) setExplode(false);
-  // Full screen while building (asked for in the click itself, as browsers require); not under reduced motion.
   if (!document.fullscreenElement && !matchMedia("(prefers-reduced-motion: reduce)").matches
       && !document.documentElement.classList.contains("a11y-calm")) {
-    fullByBuild = quietFull = true;  // the build's own full screen: the steps are announced instead
+    fullByBuild = quietFull = true;  // the show's own full screen: the steps are announced instead
     $(".stage").requestFullscreen?.().catch(() => { fullByBuild = quietFull = false; });
   }
-  const ok = await viewer.startAssembly({ onChange: onBuildStep });
+  show = kind;
+  opener = from;
+  lastIndex = -1;
+  const ok = await (kind === "build" ? viewer.startAssembly({ onChange: onBuildStep }) : viewer.startJourney({ onChange: onBuildStep }));
   if (!ok) {
+    show = null;
     if (fullByBuild && document.fullscreenElement) document.exitFullscreen().catch(() => {});
     fullByBuild = false;
-    caption(`סדר ההרכבה: ${ORDER}`, 6000);
-    return announce(`האנימציה כבויה כי ביקשתם פחות תנועה. סדר ההרכבה: ${ORDER}.`);
+    const order = kind === "build" ? `סדר ההרכבה: ${ORDER}` : `הדרך אליכם: ${JOURNEY_TEXT}`;
+    caption(order, 6000);
+    return announce(`האנימציה כבויה כי ביקשתם פחות תנועה. ${order}.`);
   }
-  $("#build-btn").textContent = "יציאה מהנגריה";
-  $("#build-btn").setAttribute("aria-expanded", "true");
+  if (kind === "build") {
+    $("#build-btn").textContent = "יציאה מהנגריה";
+    $("#build-btn").setAttribute("aria-expanded", "true");
+  }
   $("#build-pause").focus();
+}
+const JOURNEY_TEXT = "פירוק ללוחות, אריזה, העמסה, נסיעה ומסירה עד הדלת";
+
+$("#build-btn").addEventListener("click", (e) => {
+  if (viewer?.assembling && show === "build") return viewer.finishAssembly();
+  startShow("build", e.currentTarget);
 });
 $("#build-pause").addEventListener("click", () => {
   if ($("#build-pause").textContent === "המשך") viewer.resume(); else viewer.pause();
@@ -315,6 +351,37 @@ $("#build-exit").addEventListener("click", () => viewer.finishAssembly());
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && viewer?.assembling && !document.querySelector("[role=dialog]")) viewer.finishAssembly();
 });
+
+// "Summary and purchase": straight to the summary step, focus on its heading.
+$("#buy-btn").addEventListener("click", () => {
+  if (viewer?.assembling) viewer.finishAssembly();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  goStep(4);
+  requestAnimationFrame(() => $("#panel h1")?.focus());
+});
+
+/**
+ * A demo of buying: shows the server's price and says plainly that nothing is charged or saved. No payment
+ * details are asked for, and no order or payment is created: real payment comes only after the carpenter
+ * approves (PRD §9). Confirming plays "how it gets to you".
+ */
+async function demoBuy(from) {
+  const q = S.view?.quote;
+  if (!q?.available) return toast("אין כרגע מחיר לעיצוב הזה");
+  const ok = await modal(`<h2>רכישה לדוגמה</h2>
+    <p><span class="badge example">הדגמה בלבד</span></p>
+    <p>כך תיראה הרכישה. <strong>לא מתבצע חיוב, לא נשמרת הזמנה ולא נאספים פרטי תשלום.</strong>
+      רכישה אמיתית מתאפשרת רק אחרי שהנגר בודק ומאשר את העיצוב.</p>
+    <div class="total"><span>סה״כ לתשלום (לדוגמה)</span><strong class="price">${money(q.total, q.currency)}</strong></div>
+    <div class="buy-row"><button class="btn primary" type="button" data-ok>אישור רכישה לדוגמה</button>
+      <button class="btn" type="button" data-cancel>ביטול</button></div>`, (box, close) => {
+    box.querySelector("[data-ok]").onclick = () => close(true);
+    box.querySelector("[data-cancel]").onclick = () => close(false);
+  });
+  if (!ok) return;
+  announce("הרכישה לדוגמה הושלמה, בלי חיוב. עכשיו נראה איך הארון מגיע אליכם.");
+  startShow("journey", from);
+}
 
 // Full screen: the 3D view with its toolbar fills the screen.
 $("#full-btn").addEventListener("click", () => {

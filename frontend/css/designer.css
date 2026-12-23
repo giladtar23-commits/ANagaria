@@ -149,3 +149,13 @@ body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-ro
 .stage:fullscreen { border-radius: 0; width: 100vw; height: 100vh; background: #2a1d13; }
 .stage:fullscreen .tools { bottom: 24px; }
 .build-nav [hidden] { display: none; }
+
+/* "Summary and purchase" in the dock: the shop's green, so it reads as the way forward. */
+.dock-btn.buy { background: var(--gr); color: #fff; border-color: transparent; }
+.dock-btn.buy:hover { filter: brightness(1.08); }
+.buy-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.journey-card { border: 1px solid var(--ln); border-radius: 16px; padding: 14px; background: var(--card, transparent); }
+.journey-card h2 { margin-top: 0; }
+#panel h1:focus { outline: none; }
+#panel h1:focus-visible { outline: 2px solid var(--gr); outline-offset: 4px; }
+.modal .total { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin: 12px 0; }

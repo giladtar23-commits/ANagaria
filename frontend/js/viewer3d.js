@@ -193,12 +193,22 @@ export class Viewer {
     }));
     if (!steps.length) return false;
     steps.forEach((st) => st.parts.forEach((p) => { p.obj.visible = false; }));
-    this.workshop = this.shop.buildWorkshop(this.models, new THREE.Box3().setFromObject(this.root));
-    this.scene.add(this.workshop);
+    this._enterShop(new THREE.Box3().setFromObject(this.root));
     this.drill = this.models.hardware.Drill.clone();
     this.drill.scale.setScalar(1.6);
     this.drill.visible = false;
     this.scene.add(this.drill);
+    this.assembly = { steps, index: -1, playing: null, wait: 0, paused: false, done: false, onChange };
+    this.controls.autoRotate = true;
+    this.controls.autoRotateSpeed = 0.7;
+    this.nextStep();
+    return true;
+  }
+
+  /** The wardrobe moves into the workshop: the shop around it, darker light, the camera a little closer. */
+  _enterShop(box) {
+    this.workshop = this.shop.buildWorkshop(this.models, box);
+    this.scene.add(this.workshop);
     this.savedView = { pos: this.camera.position.clone(), target: this.controls.target.clone(), bg: this.scene.background, grid: this.grid.visible };
     this.grid.visible = false;
     this.ground.visible = false;
@@ -207,21 +217,69 @@ export class Viewer {
     this.hemi.intensity = 0.3;
     this.camera.position.lerp(this.controls.target, 0.08);  // a little closer: the wardrobe leads, the shop frames it
     this.controls.update();
-    this.assembly = { steps, index: -1, playing: null, wait: 0, paused: false, done: false, onChange };
-    this.controls.autoRotate = true;
-    this.controls.autoRotateSpeed = 0.7;
-    this.nextStep();
+  }
+
+  _leaveShop() {
+    this.drill?.removeFromParent();
+    this.controls.autoRotate = false;
+    this.controls.enabled = true;
+    this.scene.fog = null;
+    this.hemi.intensity = 0.55;
+    if (this.workshop) { this.shop.disposeWorkshop(this.workshop); this.workshop.removeFromParent(); this.workshop = null; }
+    const v = this.savedView;
+    this.camera.position.copy(v.pos);
+    this.controls.target.copy(v.target);
+    this.scene.background = v.bg;
+    this.grid.visible = v.grid;
+    this._applyMode();
+    this.controls.update();
+  }
+
+  // ---------- "how it gets to you" ----------
+
+  /**
+   * Takes the wardrobe apart into flat panels, packs them, and drives them to the customer's house.
+   * Same onChange contract as the assembly. Resolves to false when motion is reduced or the models cannot load.
+   */
+  async startJourney({ onChange = () => {} } = {}) {
+    this.finishAssembly();
+    if (REDUCED()) return false;
+    try {
+      this.shop ??= await import("./workshop.js");
+      this.ship ??= await import("./shipping.js");
+      this.models ??= await this.shop.loadModels();
+      this.shipModels ??= await this.ship.loadShipping();
+    } catch { return false; }
+    this.update(this.data, this.c, this.lastOpts);
+    this.setExplode(false, true);
+    this.doorState.forEach((st) => { st.t = st.target = 0; });  // doors shut before it comes apart
+    this._animateDoors(true);
+    const box = new THREE.Box3().setFromObject(this.root);
+    this._enterShop(box);
+    this.journeyChange = onChange;
+    this.journey = new this.ship.Journey(this, box, this.shipModels, onChange);
     return true;
   }
 
-  get assembling() { return this.assembly !== null; }
+  get assembling() { return this.assembly !== null || Boolean(this.journey); }
 
-  pause() { const a = this.assembly; if (!a || a.done) return; a.paused = true; this.controls.autoRotate = false; this._report(); }
+  pause() {
+    if (this.journey) return this.journey.pause();
+    const a = this.assembly; if (!a || a.done) return; a.paused = true; this.controls.autoRotate = false; this._report();
+  }
 
-  resume() { const a = this.assembly; if (!a || a.done) return; a.paused = false; this.controls.autoRotate = true; this._report(); }
+  resume() {
+    if (this.journey) return this.journey.resume();
+    const a = this.assembly; if (!a || a.done) return; a.paused = false; this.controls.autoRotate = true; this._report();
+  }
 
-  /** Takes the wardrobe apart and builds it again from the first step. */
+  /** Takes the wardrobe apart and builds it again from the first step (or ships it again). */
   replay() {
+    if (this.journey) {
+      const onChange = this.journeyChange;
+      this._endJourney(false);
+      return this.startJourney({ onChange });
+    }
     const a = this.assembly;
     if (!a) return;
     this._settle();
@@ -253,23 +311,23 @@ export class Viewer {
 
   /** Leaves the workshop with the whole wardrobe in place (also the "skip" action). */
   finishAssembly() {
+    if (this.journey) return this._endJourney(true);
     const a = this.assembly;
     if (!a) return;
     this.assembly = null;
     a.steps.forEach((st) => st.parts.forEach((p) => this._placePart(p, 1)));
-    this.drill?.removeFromParent();
-    this.controls.autoRotate = false;
-    this.scene.fog = null;
-    this.hemi.intensity = 0.55;
-    if (this.workshop) { this.shop.disposeWorkshop(this.workshop); this.workshop.removeFromParent(); this.workshop = null; }
-    const v = this.savedView;
-    this.camera.position.copy(v.pos);
-    this.controls.target.copy(v.target);
-    this.scene.background = v.bg;
-    this.grid.visible = v.grid;
-    this._applyMode();
-    this.controls.update();
+    this._leaveShop();
     a.onChange(null);
+  }
+
+  _endJourney(report) {
+    const j = this.journey;
+    this.journey = null;
+    j.dispose();
+    this._leaveShop();
+    this.doorState.forEach((st) => { st.t = st.target = this.doorsDefault ? 1 : 0; });
+    this.update(this.data, this.c, this.lastOpts);  // the wardrobe back in one piece
+    if (report) j.onChange(null);
   }
 
   _report() {
@@ -693,6 +751,7 @@ export class Viewer {
       const dt = (now - last) / 1000;
       last = now;
       if (this.assembly) this._stepAssembly(Math.min(dt, 0.1));  // a background tab must not skip ahead
+      if (this.journey) this.journey.step(Math.min(dt, 0.1));
       if (this.explodeT !== this.explodeTarget) {
         const step = dt / 0.6;
         this.explodeT = this.explodeTarget > this.explodeT ? Math.min(1, this.explodeT + step) : Math.max(0, this.explodeT - step);
