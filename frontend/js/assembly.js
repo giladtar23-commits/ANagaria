@@ -1,5 +1,5 @@
 // "How it's built": the order the wardrobe is assembled in, and the timing of each step.
-// The customer moves step by step (decided in the spec); each step plays a short animation.
+// It plays by itself from start to end (the customer can pause, replay or leave); each step is a short animation.
 // Pure logic, kept apart from Three.js so it can be checked on its own.
 
 export const STAGES = ["גוף הארון", "מחיצות", "מדפים ומוטות", "מגירות", "דלתות"];
@@ -11,7 +11,11 @@ export const TITLES = [
   "מתקינים צירים ותולים את הדלתות",
 ];
 export const BODY = 0, DIVIDERS = 1, SHELVES = 2, DRAWERS = 3, DOORS = 4;
-export const STEP_SECONDS = 0.75;  // one step's animation: five steps play in under the task's 4 seconds
+export const STEP_SECONDS = 0.6;   // one step's animation
+export const STEP_GAP = 0.15;      // a breath between steps; five steps play in 3.75 s (the task: 2 to 4 seconds)
+
+/** How long the whole automatic build takes for a given number of steps. */
+export const buildSeconds = (steps) => steps * (STEP_SECONDS + STEP_GAP);
 
 /** The stages that have parts in this wardrobe, in build order (a wardrobe without drawers skips that step). */
 export function presentStages(counts) {

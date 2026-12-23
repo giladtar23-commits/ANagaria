@@ -53,7 +53,15 @@ async function start() {
     history.replaceState(null, "", `?${next}`);
   }
   const visited = new Set(view.version > 1 || params.get("step") ? [1, 2, 3, 4] : [1]);
-  viewer = new Viewer($(".stage"), { onCellClick: (cell) => set({ selected: cell, step: 2, visited: new Set([...S.visited, 2]) }) });
+  viewer = new Viewer($(".stage"), {
+    onCellClick: (cell) => set({ selected: cell, step: 2, visited: new Set([...S.visited, 2]) }),
+    // A door clicked in the 3D view opens or shuts on its own; the toolbar button follows.
+    onDoorsChange: (anyOpen, opened) => {
+      S = { ...S, doorsOpen: anyOpen };
+      $("#doors-btn").textContent = anyOpen ? "סגירת דלתות" : "פתיחת דלתות";
+      announce(opened ? "הדלת נפתחה" : "הדלת נסגרה");
+    },
+  });
   viewer.setMaterials(options.materials);
   S = { ...S, options, view, visited, materials: Object.fromEntries(options.materials.map((m) => [m.code, m.name])) };
   chat = createChat($("#chat"), {
@@ -237,9 +245,9 @@ document.addEventListener("change", (e) => {
 $("#doors-btn").addEventListener("click", () => { S = { ...S, doorsOpen: !S.doorsOpen }; viewer.setDoors(S.doorsOpen); render(); });
 $("#fit-btn").addEventListener("click", () => viewer.fit());
 
-// "How it's built" (task 4): the wardrobe moves into the workshop and is built step by step.
+// "How it's built" (task 4): the wardrobe moves into the workshop and builds itself, step after step.
 const ORDER = STAGES.join(", ");
-let captionTimer, building = false;
+let captionTimer, building = false, lastIndex = -1, fullByBuild = false, quietFull = false;
 function caption(text, hideAfter = 0) {
   const el = $("#build-caption");
   clearTimeout(captionTimer);
@@ -252,45 +260,75 @@ function onBuildStep(step) {
   if (!step) {  // left the workshop
     const wasBuilding = building;
     building = false;
+    lastIndex = -1;
     bar.hidden = true;
     $("#describe").hidden = false;
     $("#build-btn").textContent = "איך זה נבנה";
     $("#build-btn").setAttribute("aria-expanded", "false");
+    if (fullByBuild && document.fullscreenElement) { quietFull = true; document.exitFullscreen().catch(() => {}); }
+    fullByBuild = false;
     if (wasBuilding) { announce("יצאתם מהנגריה. הארון מוצג במלואו."); $("#build-btn").focus(); }
     return;
   }
   building = true;
   bar.hidden = false;
   $("#describe").hidden = true;  // the step bar takes its place; the steps are announced instead
-  $("#build-steps").innerHTML = step.names.map((n, i) =>
-    `<li${i === step.index ? ' aria-current="step"' : ""} class="${i < step.index ? "done" : ""}"><span class="n">${i + 1}</span>${esc(n)}</li>`).join("");
-  $("#build-title").textContent = step.title;
-  const last = step.index === step.count - 1;
-  $("#build-prev").disabled = step.index === 0;
-  $("#build-next").textContent = last ? "הארון מוכן: יציאה" : "השלב הבא";
-  announce(`שלב ${step.index + 1} מתוך ${step.count}: ${step.name}. ${step.title}.`);
+  $("#build-steps").innerHTML = step.names.map((n, i) => {
+    const current = i === step.index && !step.done;
+    return `<li${current ? ' aria-current="step"' : ""} class="${i < step.index || step.done ? "done" : ""}"><span class="n">${i + 1}</span>${esc(n)}</li>`;
+  }).join("");
+  $("#build-title").textContent = step.done ? "הארון מוכן. אפשר לסובב אותו, לצפות שוב או לצאת." : step.title;
+  const pause = $("#build-pause");
+  pause.hidden = step.done;
+  pause.textContent = step.paused ? "המשך" : "השהיה";
+  if (step.done) announce("הארון הורכב במלואו.");
+  else if (step.index !== lastIndex) announce(`שלב ${step.index + 1} מתוך ${step.count}: ${step.name}. ${step.title}.`);
+  else announce(step.paused ? "ההרכבה מושהית" : "ההרכבה ממשיכה");
+  lastIndex = step.done ? -1 : step.index;
 }
 $("#build-btn").addEventListener("click", async () => {
   if (!viewer) return;
   if (viewer.assembling) return viewer.finishAssembly();
   if (S.explode) setExplode(false);
+  // Full screen while building (asked for in the click itself, as browsers require); not under reduced motion.
+  if (!document.fullscreenElement && !matchMedia("(prefers-reduced-motion: reduce)").matches
+      && !document.documentElement.classList.contains("a11y-calm")) {
+    fullByBuild = quietFull = true;  // the build's own full screen: the steps are announced instead
+    $(".stage").requestFullscreen?.().catch(() => { fullByBuild = quietFull = false; });
+  }
   const ok = await viewer.startAssembly({ onChange: onBuildStep });
   if (!ok) {
+    if (fullByBuild && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    fullByBuild = false;
     caption(`סדר ההרכבה: ${ORDER}`, 6000);
     return announce(`האנימציה כבויה כי ביקשתם פחות תנועה. סדר ההרכבה: ${ORDER}.`);
   }
   $("#build-btn").textContent = "יציאה מהנגריה";
   $("#build-btn").setAttribute("aria-expanded", "true");
-  $("#build-next").focus();
+  $("#build-pause").focus();
 });
-$("#build-next").addEventListener("click", () => {
-  const last = $("#build-steps li:last-child")?.getAttribute("aria-current") === "step";
-  if (last) viewer.finishAssembly(); else viewer.nextStep();
+$("#build-pause").addEventListener("click", () => {
+  if ($("#build-pause").textContent === "המשך") viewer.resume(); else viewer.pause();
 });
-$("#build-prev").addEventListener("click", () => viewer.prevStep());
+$("#build-replay").addEventListener("click", () => { lastIndex = -1; viewer.replay(); });
 $("#build-exit").addEventListener("click", () => viewer.finishAssembly());
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && viewer?.assembling && !document.querySelector("[role=dialog]")) viewer.finishAssembly();
+});
+
+// Full screen: the 3D view with its toolbar fills the screen.
+$("#full-btn").addEventListener("click", () => {
+  fullByBuild = false;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else $(".stage").requestFullscreen?.().catch(() => announce("הדפדפן לא מאפשר מסך מלא"));
+});
+document.addEventListener("fullscreenchange", () => {
+  const on = Boolean(document.fullscreenElement);
+  $("#full-btn").setAttribute("aria-pressed", String(on));
+  $("#full-btn").textContent = on ? "יציאה ממסך מלא" : "מסך מלא";
+  if (!quietFull) announce(on ? "התצוגה במסך מלא" : "יצאתם ממסך מלא");
+  quietFull = false;
+  if (!on) fullByBuild = false;
 });
 
 // Exploded view: the parts spread apart so the inside shows.

@@ -144,3 +144,8 @@ body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-ro
   .stepper button { padding: 0 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .stepper button, .dock-btn { transition: none; } }
+
+/* Full screen: the 3D view fills the screen, edge to edge. */
+.stage:fullscreen { border-radius: 0; width: 100vw; height: 100vh; background: #2a1d13; }
+.stage:fullscreen .tools { bottom: 24px; }
+.build-nav [hidden] { display: none; }
