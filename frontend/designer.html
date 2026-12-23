@@ -29,14 +29,29 @@
       <div class="panel-foot" id="price"></div>
     </section>
     <section class="stage" aria-label="תצוגת תלת-ממד של הארון" tabindex="0" aria-describedby="stage-keys">
-      <div class="tools">
+      <div class="tools" role="toolbar" aria-label="כלי תצוגה">
         <div class="seg ink" role="group" aria-label="סגנון תצוגה">
           <button type="button" data-mode="wood" aria-pressed="true">עץ</button>
           <button type="button" data-mode="lines" aria-pressed="false">קווים ומידות</button>
         </div>
-        <button class="btn sm" type="button" id="doors-btn" style="background:var(--bg)">סגירת דלתות</button>
-        <button class="btn sm" type="button" id="fit-btn" style="background:var(--bg)">מרכוז</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button class="dock-btn" type="button" id="doors-btn">סגירת דלתות</button>
+        <button class="dock-btn" type="button" id="explode-btn" aria-pressed="false">פירוק לחלקים</button>
+        <button class="dock-btn" type="button" id="fit-btn">מרכוז</button>
+        <span class="sep" aria-hidden="true"></span>
+        <button class="dock-btn accent" type="button" id="build-btn">איך זה נבנה</button>
       </div>
+      <div class="build-bar" id="build-bar" role="group" aria-label="הרכבה בנגריה" hidden>
+        <p class="build-where">הנגריה · שולחן ההרכבה</p>
+        <ol class="build-steps" id="build-steps"></ol>
+        <p class="build-title" id="build-title"></p>
+        <div class="build-nav">
+          <button class="btn sm" type="button" id="build-prev">הקודם</button>
+          <button class="btn sm primary" type="button" id="build-next">השלב הבא</button>
+          <button class="btn sm ghost" type="button" id="build-exit">דילוג ויציאה</button>
+        </div>
+      </div>
+      <p class="build-caption" id="build-caption" aria-hidden="true" hidden></p>
       <details class="describe" id="describe">
         <summary>תיאור הארון בטקסט</summary>
         <div class="body"><div id="describe-body"></div>

@@ -1,19 +1,27 @@
-/* Designer: full-screen, header 60px, then panel (right) · stage · chat (left). design-specs §5.3 */
-body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-rows: auto 1fr; }
-.d-head { display: flex; align-items: center; gap: 22px; padding: 0 20px; min-height: 60px; border-bottom: 1px solid var(--ln); }
-.stepper { display: flex; gap: 8px; flex: 1; justify-content: center; }
-.stepper button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 14px; border-radius: 20px;
-                  border: 1px solid var(--ln); background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
-.stepper button[aria-current="step"] { background: var(--grs); border-color: var(--grs); color: var(--grt); font-weight: 700; }
+/* Designer: full-screen, header 60px, then panel (right) · stage · chat (left). design-specs §5.3
+   Look (task 4 redesign, inspired by 21st.dev): the 3D stage fills the page; panel and Noa float on it as soft
+   cards, and the view tools sit in one floating dock. Same structure and ids, so behaviour is unchanged. */
+.designer { --card: color-mix(in srgb, var(--bg) 92%, transparent); --shadow: 0 1px 2px rgba(0,0,0,.06), 0 12px 32px rgba(40,25,10,.12);
+            --r-card: 20px; }
+body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); }
+.d-head { display: flex; align-items: center; gap: 22px; padding: 0 20px; min-height: 64px; border-bottom: 1px solid var(--ln); background: var(--bg); }
+.stepper { display: flex; gap: 4px; margin-inline: auto; padding: 4px; border-radius: 999px; background: var(--sf); border: 1px solid var(--ln); }
+.stepper button { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 16px; border-radius: 999px;
+                  border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 14px; cursor: pointer;
+                  transition: background .2s var(--ease), box-shadow .2s var(--ease); }
+.stepper button:hover:not(:disabled) { background: var(--bg); }
+.stepper button[aria-current="step"] { background: var(--bg); color: var(--grt); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .stepper button:disabled { opacity: .45; cursor: not-allowed; }
 .stepper .n { width: 22px; height: 22px; border-radius: 50%; border: 1px solid currentColor; display: inline-grid; place-items: center; font-size: 12px; }
 .save-state { font-size: 14px; color: var(--mut); }
-.d-main { display: flex; min-height: 0; }
+.d-main { display: flex; min-height: 0; position: relative; gap: 14px; padding: 14px; background: var(--sf); }
 
-.panel { width: 380px; flex: none; border-inline-end: 1px solid var(--ln); display: flex; flex-direction: column; min-height: 0; }
+.panel { width: 380px; flex: none; display: flex; flex-direction: column; min-height: 0; position: relative; z-index: 3;
+         background: var(--card); backdrop-filter: blur(14px); border: 1px solid var(--ln); border-radius: var(--r-card);
+         box-shadow: var(--shadow); overflow: hidden; }
 .panel-body { flex: 1; overflow: auto; padding: 22px; }
 .panel-body h1 { font-size: 26px; }
-.panel-foot { border-top: 1px solid var(--ln); padding: 14px 22px; background: var(--sf); }
+.panel-foot { border-top: 1px solid var(--ln); padding: 14px 22px; background: var(--sf); border-radius: 0 0 var(--r-card) var(--r-card); }
 .panel-foot .lines { font-size: 14px; display: grid; gap: 2px; max-height: 128px; overflow: auto; margin-bottom: 6px; }
 .panel-foot .row { display: flex; justify-content: space-between; gap: 10px; }
 .panel-foot .row span:first-child { color: var(--mut); }
@@ -39,18 +47,49 @@ body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-ro
 .editor { border: 1px solid var(--ln); border-radius: var(--r-tile); padding: 14px; margin-top: 14px; display: grid; gap: 12px; }
 .editor .row { display: flex; justify-content: space-between; align-items: center; }
 
-.stage { flex: 1; position: relative; background: var(--stage); min-width: 0; }
+/* The stage is the large card in the middle. */
+.stage { flex: 1; position: relative; background: var(--stage); min-width: 0; border-radius: var(--r-card); overflow: hidden;
+         border: 1px solid var(--ln); box-shadow: var(--shadow); }
 .stage canvas { display: block; }
-.stage .tools { position: absolute; top: 14px; inset-inline-start: 14px; display: flex; gap: 10px; z-index: 2; flex-wrap: wrap; }
-.stage .issues { position: absolute; bottom: 44px; inset-inline: 14px; display: grid; gap: 8px; z-index: 2; max-height: 40%; overflow: auto;
+.stage .build-caption { position: absolute; bottom: 104px; left: 50%; transform: translateX(-50%); z-index: 2; margin: 0;
+  background: var(--bg); color: var(--ink); border: 1px solid var(--ln); border-radius: 999px; padding: 8px 18px; font-weight: 700; box-shadow: var(--shadow); }
+/* Floating dock (21st.dev-style): one pill with the view tools, centred under the wardrobe. */
+.stage .tools { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 4px;
+                z-index: 2; padding: 6px; border-radius: 999px; background: var(--card); backdrop-filter: blur(14px);
+                border: 1px solid var(--ln); box-shadow: var(--shadow); max-width: calc(100% - 28px); flex-wrap: wrap; justify-content: center; }
+.stage .tools .seg { border-radius: 999px; border-color: var(--ln); }
+.stage .tools .sep { width: 1px; height: 24px; background: var(--ln); margin: 0 4px; }
+.dock-btn { min-height: 40px; padding: 0 14px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: inherit;
+            font-size: 14px; cursor: pointer; white-space: nowrap; transition: background .2s var(--ease); }
+.dock-btn:hover { background: var(--sf); }
+.dock-btn[aria-pressed="true"] { background: var(--grs); color: var(--grt); font-weight: 700; }
+.dock-btn.accent { background: var(--oak); color: #fff; font-weight: 700; }
+.dock-btn.accent:hover { filter: brightness(1.08); background: var(--oak); }
+/* Assembly in the workshop: where we are, the steps, and the controls. */
+.build-bar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 4; width: min(560px, calc(100% - 28px));
+             background: var(--card); backdrop-filter: blur(14px); border: 1px solid var(--ln); border-radius: var(--r-card);
+             box-shadow: var(--shadow); padding: 14px 16px; display: grid; gap: 10px; }
+.build-bar[hidden] { display: none; }
+.build-where { margin: 0; font-size: 13px; font-weight: 700; color: var(--oak); }
+.build-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.build-steps li { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 12px; border-radius: 999px; font-size: 13px;
+                  border: 1px solid var(--ln); color: var(--mut); }
+.build-steps li .n { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; border: 1px solid currentColor; }
+.build-steps li.done { color: var(--grt); border-color: var(--grs); background: var(--grs); }
+.build-steps li[aria-current="step"] { color: #fff; background: var(--oak); border-color: var(--oak); font-weight: 700; }
+.build-title { margin: 0; font-size: 17px; font-weight: 700; }
+.build-nav { display: flex; gap: 8px; flex-wrap: wrap; }
+.stage .issues { position: absolute; bottom: 104px; inset-inline: 14px; display: grid; gap: 8px; z-index: 2; max-height: 40%; overflow: auto;
                  justify-items: center; }
 .issue-card { background: var(--bg); border: 1.5px solid var(--bad); border-radius: var(--r-tile); padding: 10px 14px; width: min(520px, 100%);
               display: flex; gap: 12px; align-items: center; box-shadow: 0 6px 20px rgba(0,0,0,.12); }
 .issue-card p { margin: 0; flex: 1; font-size: 14px; }
 .issue-card strong { color: var(--bad); }
-.stage .hint { position: absolute; bottom: 10px; inset-inline: 0; text-align: center; font-size: 13px; color: var(--mut); z-index: 2; pointer-events: none; }
+.stage .hint { position: absolute; bottom: 12px; inset-inline: 0; text-align: center; font-size: 13px; color: var(--mut); z-index: 2; pointer-events: none; }
 
-.chat { width: 340px; flex: none; border-inline-start: 1px solid var(--ln); display: flex; flex-direction: column; min-height: 0; }
+.chat { width: 340px; flex: none; display: flex; flex-direction: column; min-height: 0; position: relative; z-index: 3;
+        background: var(--card); backdrop-filter: blur(14px); border: 1px solid var(--ln); border-radius: var(--r-card);
+        box-shadow: var(--shadow); overflow: hidden; }
 .chat.collapsed { width: 64px; align-items: center; padding-top: 12px; gap: 12px; }
 .chat-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--ln); }
 .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--gr); color: var(--on); display: grid; place-items: center; font-weight: 700; flex: none; }
@@ -75,7 +114,7 @@ body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-ro
 
 /* Text description of the 3D model (screen readers and anyone who prefers text) */
 .stage:focus-visible { outline: 3px solid var(--oak); outline-offset: -3px; }
-.describe { position: absolute; top: 64px; inset-inline-start: 14px; z-index: 3; max-width: min(420px, calc(100% - 28px)); }
+.describe { position: absolute; top: 14px; inset-inline-start: 14px; z-index: 3; max-width: min(420px, calc(100% - 28px)); }
 .describe summary { display: inline-flex; align-items: center; min-height: 38px; padding: 0 12px; border: 1px solid var(--ctl); border-radius: var(--r-btn);
                     background: var(--bg); cursor: pointer; font-size: 14px; font-weight: 500; }
 .describe[open] .body { margin-top: 8px; background: var(--bg); border: 1px solid var(--ln); border-radius: var(--r-tile); padding: 12px 14px;
@@ -84,3 +123,21 @@ body.designer { height: 100vh; overflow: hidden; display: grid; grid-template-ro
 .voice-set { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 6px 14px; font-size: 14px; border-bottom: 1px solid var(--ln); }
 .voice-set select { min-height: 36px; font: inherit; font-size: 14px; border: 1px solid var(--ctl); border-radius: var(--r-btn); background: var(--bg); color: var(--ink); }
 .voice-set .switch { min-height: 36px; }
+
+/* Narrow screens: the cards stack again and the stage gets its own space. */
+@media (max-width: 1100px) {
+  .panel { width: 330px; }
+  .chat:not(.collapsed) { width: 290px; }
+  .stage .tools .sep { display: none; }
+  .stage .tools { left: 12px; right: 12px; transform: none; max-width: none; border-radius: var(--r-card); bottom: 36px; }
+  .dock-btn { padding: 0 10px; font-size: 13px; }
+  .stage .issues, .stage .build-caption { bottom: 140px; }
+}
+@media (max-width: 860px) {
+  body.designer { height: auto; overflow: auto; }
+  .d-main { flex-direction: column; }
+  .stage { flex: none; height: 70vh; order: -1; }
+  .panel, .chat, .chat:not(.collapsed) { width: auto; margin: 0; }
+  .stepper button { padding: 0 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .stepper button, .dock-btn { transition: none; } }

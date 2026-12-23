@@ -3,6 +3,7 @@ import { api, auth, guest } from "./api.js";
 import { createChat } from "./chat.js";
 import { renderPrice, renderStep, STEPS } from "./panel.js";
 import { announce, authModal, esc, LOGO, modal, money, mountA11y, specRows, specTable, toast } from "./ui.js";
+import { STAGES } from "./assembly.js";
 import { Viewer } from "./viewer3d.js";
 
 const params = new URLSearchParams(location.search);
@@ -10,7 +11,7 @@ const $ = (sel) => document.querySelector(sel);
 const orderMode = auth.user?.role === "admin" && params.get("order") ? Number(params.get("order")) : null;
 
 let S = { view: null, options: null, step: Number(params.get("step")) || 1, visited: new Set([1]), selected: null,
-          mode: "wood", doorsOpen: true, order: null, materials: {} };
+          mode: "wood", doorsOpen: true, explode: false, order: null, materials: {} };
 const set = (patch) => { S = { ...S, ...patch }; render(); };
 
 let viewer, chat, queue = Promise.resolve();
@@ -235,6 +236,72 @@ document.addEventListener("change", (e) => {
 
 $("#doors-btn").addEventListener("click", () => { S = { ...S, doorsOpen: !S.doorsOpen }; viewer.setDoors(S.doorsOpen); render(); });
 $("#fit-btn").addEventListener("click", () => viewer.fit());
+
+// "How it's built" (task 4): the wardrobe moves into the workshop and is built step by step.
+const ORDER = STAGES.join(", ");
+let captionTimer, building = false;
+function caption(text, hideAfter = 0) {
+  const el = $("#build-caption");
+  clearTimeout(captionTimer);
+  el.textContent = text;
+  el.hidden = !text;
+  if (hideAfter) captionTimer = setTimeout(() => { el.hidden = true; }, hideAfter);
+}
+function onBuildStep(step) {
+  const bar = $("#build-bar");
+  if (!step) {  // left the workshop
+    const wasBuilding = building;
+    building = false;
+    bar.hidden = true;
+    $("#describe").hidden = false;
+    $("#build-btn").textContent = "איך זה נבנה";
+    $("#build-btn").setAttribute("aria-expanded", "false");
+    if (wasBuilding) { announce("יצאתם מהנגריה. הארון מוצג במלואו."); $("#build-btn").focus(); }
+    return;
+  }
+  building = true;
+  bar.hidden = false;
+  $("#describe").hidden = true;  // the step bar takes its place; the steps are announced instead
+  $("#build-steps").innerHTML = step.names.map((n, i) =>
+    `<li${i === step.index ? ' aria-current="step"' : ""} class="${i < step.index ? "done" : ""}"><span class="n">${i + 1}</span>${esc(n)}</li>`).join("");
+  $("#build-title").textContent = step.title;
+  const last = step.index === step.count - 1;
+  $("#build-prev").disabled = step.index === 0;
+  $("#build-next").textContent = last ? "הארון מוכן: יציאה" : "השלב הבא";
+  announce(`שלב ${step.index + 1} מתוך ${step.count}: ${step.name}. ${step.title}.`);
+}
+$("#build-btn").addEventListener("click", async () => {
+  if (!viewer) return;
+  if (viewer.assembling) return viewer.finishAssembly();
+  if (S.explode) setExplode(false);
+  const ok = await viewer.startAssembly({ onChange: onBuildStep });
+  if (!ok) {
+    caption(`סדר ההרכבה: ${ORDER}`, 6000);
+    return announce(`האנימציה כבויה כי ביקשתם פחות תנועה. סדר ההרכבה: ${ORDER}.`);
+  }
+  $("#build-btn").textContent = "יציאה מהנגריה";
+  $("#build-btn").setAttribute("aria-expanded", "true");
+  $("#build-next").focus();
+});
+$("#build-next").addEventListener("click", () => {
+  const last = $("#build-steps li:last-child")?.getAttribute("aria-current") === "step";
+  if (last) viewer.finishAssembly(); else viewer.nextStep();
+});
+$("#build-prev").addEventListener("click", () => viewer.prevStep());
+$("#build-exit").addEventListener("click", () => viewer.finishAssembly());
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && viewer?.assembling && !document.querySelector("[role=dialog]")) viewer.finishAssembly();
+});
+
+// Exploded view: the parts spread apart so the inside shows.
+function setExplode(on) {
+  S = { ...S, explode: on };
+  viewer.setExplode(on);
+  $("#explode-btn").setAttribute("aria-pressed", String(on));
+  $("#explode-btn").textContent = on ? "חיבור החלקים" : "פירוק לחלקים";
+  announce(on ? "הארון מוצג מפורק לחלקים" : "הארון מוצג מחובר");
+}
+$("#explode-btn").addEventListener("click", () => { if (viewer && !viewer.assembling) setExplode(!S.explode); });
 
 // Keyboard alternative to dragging the 3D view (WCAG 2.5.7). Only when the stage itself has focus.
 const KEYS = { ArrowLeft: { yaw: -0.15 }, ArrowRight: { yaw: 0.15 }, ArrowUp: { pitch: -0.1 }, ArrowDown: { pitch: 0.1 },

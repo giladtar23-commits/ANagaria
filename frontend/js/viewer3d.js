@@ -3,12 +3,30 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
+import { BODY, DIVIDERS, DOORS, DRAWERS, explodeOffset, presentStages, progress, SHELVES, STAGES, stepPlan, TITLES } from "./assembly.js";
 import { cellWidth, doorCount, hasRail } from "./geometry.js";
 
 const M = (mm) => mm / 1000;
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
 // The device setting or the site's "stop animations" preference (js/prefs.js) turns motion off.
 const REDUCED = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.classList.contains("a11y-calm");
+// A warm light pool: bright under the LED strip, fading down and to the sides.
+let glowTex = null;
+function glowTexture() {
+  if (glowTex) return glowTex;
+  const c = document.createElement("canvas");
+  c.width = 64; c.height = 128;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(32, 0, 2, 32, 0, 128);
+  grad.addColorStop(0, "rgba(255,206,140,0.9)");
+  grad.addColorStop(0.5, "rgba(255,190,110,0.3)");
+  grad.addColorStop(1, "rgba(255,180,100,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 128);
+  glowTex = new THREE.CanvasTexture(c);
+  glowTex.colorSpace = THREE.SRGBColorSpace;
+  return glowTex;
+}
 const ease = (t) => 1 - Math.pow(1 - t, 3); // close to cubic-bezier(.2,.7,.2,1)
 
 function woodTexture(color, edge) {
@@ -42,6 +60,11 @@ export class Viewer {
     this.doorT = 1;
     this.doorTarget = 1;
     this.structureKey = null;
+    this.assembly = null;  // "how it's built": { steps, index, t, plan, ... } while the customer steps through
+    this.models = null;    // Blender models (workshop props, hardware), loaded on first use
+    this.explodeT = 0;
+    this.explodeTarget = 0;
+    this._stage = null;    // assembly stage given to the parts being built
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -94,12 +117,17 @@ export class Viewer {
   }
 
   update(data, c, { selected = null, badCells = [], mode = this.mode, doorsOpen = true } = {}) {
+    this.finishAssembly();  // a rebuild shows the finished wardrobe
     this.data = data;
+    this.c = c;
+    this.lastOpts = { selected, badCells, mode, doorsOpen };
     this.mode = mode;
     this.doorTarget = doorsOpen ? 1 : 0;
     this._dispose();
     this.doors = [];
     this.hits = [];
+    this.exploders = [];
+    this.cabinetLights = [];
     const mat = this.materials[data.material] || Object.values(this.materials)[0];
     data.walls.forEach((wall, wi) => this.root.add(this._wall(data, wall, wi, c, mat, selected, badCells)));
     this._dims(data);
@@ -107,6 +135,147 @@ export class Viewer {
     const key = `${data.category}:${data.walls.length}`;
     if (key !== this.structureKey) { this.structureKey = key; this.fit(); }
     this._animateDoors(false);  // place rebuilt doors at the current animation point
+    this._applyExplode();
+  }
+
+  // ---------- "how it's built" (task 4) ----------
+
+  /**
+   * Moves the wardrobe into the workshop and builds it step by step. The customer calls nextStep / prevStep;
+   * onChange({ index, count, name, title, busy }) reports each step. Resolves to false when motion is reduced
+   * or the models cannot load (then nothing changes).
+   */
+  async startAssembly({ onChange = () => {} } = {}) {
+    this.finishAssembly();
+    if (REDUCED()) return false;
+    try {
+      // Loaded on first use, so the designer itself never waits for the model loader or the GLB files.
+      this.shop ??= await import("./workshop.js");
+      this.models ??= await this.shop.loadModels();
+    } catch { return false; }
+    this.update(this.data, this.c, this.lastOpts);  // rebuild once with the hinges from the models
+    this.setExplode(false, true);
+    const groups = [[], [], [], [], []];
+    this.root.traverse((o) => {
+      if (o.userData.stage != null && (o.isMesh || o.userData.pivot) && !o.parent.isMesh && !o.parent.userData.pivot) {
+        groups[o.userData.stage].push(o);
+      }
+    });
+    const steps = presentStages(groups.map((g) => g.length)).map((stage) => ({
+      stage, parts: groups[stage].map((obj) => ({ obj, y: obj.position.y, scale: obj.scale.clone() })),
+    }));
+    if (!steps.length) return false;
+    steps.forEach((st) => st.parts.forEach((p) => { p.obj.visible = false; }));
+    this.workshop = this.shop.buildWorkshop(this.models, new THREE.Box3().setFromObject(this.root));
+    this.scene.add(this.workshop);
+    this.drill = this.models.hardware.Drill.clone();
+    this.drill.scale.setScalar(1.6);
+    this.drill.visible = false;
+    this.scene.add(this.drill);
+    this.savedView = { pos: this.camera.position.clone(), target: this.controls.target.clone(), bg: this.scene.background, grid: this.grid.visible };
+    this.grid.visible = false;
+    this.scene.background = new THREE.Color(0x2a1d13);
+    this.camera.position.lerp(this.controls.target, -0.3);  // step back so the shop shows around the wardrobe
+    this.controls.update();
+    this.assembly = { steps, index: -1, t: 0, playing: null, onChange };
+    this.nextStep();
+    return true;
+  }
+
+  get assembling() { return this.assembly !== null; }
+
+  nextStep() {
+    const a = this.assembly;
+    if (!a || a.index >= a.steps.length - 1) return;
+    this._settle();
+    a.index += 1;
+    const st = a.steps[a.index];
+    a.playing = { st, plan: stepPlan(st.parts.length), t: 0 };
+    this._report();
+  }
+
+  prevStep() {
+    const a = this.assembly;
+    if (!a || a.index <= 0) return;
+    this._settle();
+    a.steps[a.index].parts.forEach((p) => { p.obj.visible = false; });
+    a.index -= 1;
+    this._report();
+  }
+
+  /** Leaves the workshop with the whole wardrobe in place (also the "skip" action). */
+  finishAssembly() {
+    const a = this.assembly;
+    if (!a) return;
+    this.assembly = null;
+    a.steps.forEach((st) => st.parts.forEach((p) => this._placePart(p, 1)));
+    this.drill?.removeFromParent();
+    if (this.workshop) { this.shop.disposeWorkshop(this.workshop); this.workshop.removeFromParent(); this.workshop = null; }
+    const v = this.savedView;
+    this.camera.position.copy(v.pos);
+    this.controls.target.copy(v.target);
+    this.scene.background = v.bg;
+    this.grid.visible = v.grid;
+    this.controls.update();
+    a.onChange(null);
+  }
+
+  _report() {
+    const a = this.assembly, st = a.steps[a.index];
+    a.onChange({ index: a.index, count: a.steps.length, name: STAGES[st.stage], title: TITLES[st.stage], stage: st.stage,
+                 names: a.steps.map((x) => STAGES[x.stage]) });
+  }
+
+  _settle() {  // finish the step that is still playing
+    const p = this.assembly?.playing;
+    if (!p) return;
+    p.st.parts.forEach((part) => this._placePart(part, 1));
+    this.assembly.playing = null;
+    this.drill.visible = false;
+  }
+
+  _placePart(p, k) {
+    const e = ease(k);
+    p.obj.visible = k > 0;
+    p.obj.position.y = p.y + (1 - e) * 0.35;           // drops in from 35 cm above its place
+    p.obj.scale.copy(p.scale).multiplyScalar(0.85 + 0.15 * e);
+  }
+
+  _stepAssembly(dt) {
+    const p = this.assembly.playing;
+    if (!p) return;
+    p.t += dt;
+    let active = null;
+    p.plan.forEach((pl) => {
+      const k = progress(pl, p.t);
+      this._placePart(p.st.parts[pl.index], k);
+      if (k > 0 && k < 1) active = p.st.parts[pl.index].obj;
+    });
+    // The drill follows the part being fastened, with a little buzz.
+    if (active) {
+      const w = active.getWorldPosition(new THREE.Vector3());
+      this.drill.position.set(w.x + 0.12, w.y + 0.05, w.z + 0.35);
+      this.drill.rotation.set(0, Math.PI / 2 + Math.sin(p.t * 60) * 0.04, 0);
+      this.drill.visible = true;
+    }
+    if (p.t >= p.plan[p.plan.length - 1].end) this._settle();
+  }
+
+  // ---------- exploded view ----------
+
+  /** Spreads the parts apart (or brings them back) so the inside of the wardrobe shows. */
+  setExplode(on, instant = false) {
+    this.explodeTarget = on ? 1 : 0;
+    if (instant || REDUCED()) { this.explodeT = this.explodeTarget; this._applyExplode(); }
+  }
+
+  _applyExplode() {
+    const e = ease(this.explodeT);
+    (this.exploders || []).forEach(({ obj, base, v }) => {
+      if (v.x) obj.position.x = base.x + v.x * e;
+      if (v.y) obj.position.y = base.y + v.y * e;
+      if (v.z) obj.position.z = base.z + v.z * e;
+    });
   }
 
   setDoors(open) { this.doorTarget = open ? 1 : 0; if (REDUCED()) this.doorT = this.doorTarget; }
@@ -144,6 +313,7 @@ export class Viewer {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
     mesh.position.set(x, y, z);
     mesh.userData.solid = solid;
+    if (solid && this._stage != null) mesh.userData.stage = this._stage;
     parent.add(mesh);
     return mesh;
   }
@@ -155,6 +325,7 @@ export class Viewer {
     if (wi === 1) { g.rotation.y = Math.PI / 2; g.position.set(0, 0, D + W); }
     if (wi === 2) { g.rotation.y = -Math.PI / 2; g.position.set(W0, 0, D); }
 
+    this._stage = BODY;
     this._box(W, H, 0.006, mat.dark, W / 2, H / 2, 0.003, g);
     this._box(p, H, D, mat.body, p / 2, H / 2, D / 2, g);
     this._box(p, H, D, mat.body, W - p / 2, H / 2, D / 2, g);
@@ -165,14 +336,17 @@ export class Viewer {
     wall.cells.forEach((cell, ci) => {
       const x0 = ci * cw + (ci === 0 ? p : p / 2), x1 = (ci + 1) * cw - (ci === n - 1 ? p : p / 2);
       const iw = x1 - x0, cx = (x0 + x1) / 2, top = H - p;
+      this._stage = DIVIDERS;
       if (ci) this._box(p, H - 2 * p, D - 0.006, mat.body, ci * cw, H / 2, D / 2 + 0.003, g);
       let y = p;
+      this._stage = DRAWERS;
       for (let d = 0; d < cell.drawers; d++) {
         const dh = M(c.drawer_height);
         this._box(iw - 0.004, dh - 0.006, p, mat.body, cx, y + dh / 2, D - p / 2 - 0.02, g);
         this._box(iw * 0.3, 0.012, 0.012, this.black, cx, y + dh * 0.75, D - 0.02 + 0.004, g);
         y += dh;
       }
+      this._stage = SHELVES;
       const shelfTop = hasRail(cell) ? top - M(c.hang_height) : top;
       for (let s = 1; s <= cell.shelves; s++) {
         const sy = y + ((shelfTop - y) * s) / (cell.shelves + 1);
@@ -183,8 +357,10 @@ export class Viewer {
         rail.rotation.z = Math.PI / 2;
         rail.position.set(cx, top - 0.08, D / 2);
         rail.userData.solid = true;
+        rail.userData.stage = SHELVES;
         g.add(rail);
       }
+      this._stage = null;
       const bad = badCells.some((b) => b[0] === wi && b[1] === ci);
       const isSel = selected && selected.wall === wi && selected.cell === ci;
       const hit = this._box(iw, H - 2 * p, D, bad ? this.badMat : isSel ? this.selFill : this.hitMat, cx, H / 2, D / 2, g, false);
@@ -197,7 +373,15 @@ export class Viewer {
         g.add(outline);
       }
     });
+    this._stage = DOORS;
     this._doors(data, wall, wi, c, mat, g, W, H, D, p);
+    this._stage = null;
+    this._cabinetLight(g, W, H, D, p, cw, n, data.doors);
+    g.children.forEach((o) => {
+      if (o.userData.stage == null) return;
+      const v = explodeOffset(o.userData.stage, o.position, { W, H, D });
+      this.exploders.push({ obj: o, base: o.position.clone(), v });
+    });
     return g;
   }
 
@@ -219,10 +403,20 @@ export class Viewer {
       for (let i = 0; i < count; i++) {
         const leftHinge = i % 2 === 0;
         const pivot = new THREE.Group();
+        pivot.userData.pivot = true;
+        pivot.userData.stage = DOORS;
         pivot.position.set(leftHinge ? i * cw : (i + 1) * cw, H / 2, D + p / 2);
         const door = this._box(cw - 0.003, H - 0.004, p, i === mirrorAt ? this.mirror : mat.body, (leftHinge ? 1 : -1) * cw / 2, 0, 0, pivot);
         door.userData.door = true;
         addHandle(door, (leftHinge ? 1 : -1) * (cw / 2 - 0.05));
+        if (this.models) {  // two cup hinges (Blender) on the inside of each door, near the hinge edge
+          for (const y of [H / 2 - 0.12, -(H / 2 - 0.12)]) {
+            const h = this.models.hardware.Hinge.clone();
+            h.position.set((leftHinge ? 1 : -1) * 0.03, y, -p / 2 - 0.004);
+            h.rotation.y = leftHinge ? Math.PI / 2 : -Math.PI / 2;
+            pivot.add(h);
+          }
+        }
         g.add(pivot);
         this.doors.push((t) => { pivot.rotation.y = (leftHinge ? -1 : 1) * t * THREE.MathUtils.degToRad(100); });
       }
@@ -237,6 +431,38 @@ export class Viewer {
         this.doors.push((t) => { door.position.x = baseX + shift * t; });
       }
     }
+  }
+
+  /**
+   * Warm LED strips under the top of each cell, and a soft glow on the back panel below them: they light up as the
+   * doors open. No real light sources: those slow every frame on a laptop, and this reads the same.
+   */
+  _cabinetLight(g, W, H, D, p, cw, n, doors) {
+    const strip = new THREE.MeshBasicMaterial({ color: 0xffd08a, transparent: true });
+    const glow = new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, blending: THREE.AdditiveBlending,
+                                               depthWrite: false });
+    for (let ci = 0; ci < n; ci++) {
+      const x = (ci + 0.5) * cw;
+      const led = new THREE.Mesh(new THREE.BoxGeometry(cw - p * 2, 0.008, 0.02), strip);
+      led.position.set(x, H - p - 0.006, D * 0.82);
+      led.userData.stage = BODY;  // goes up with the top panel, in the build and in the exploded view
+      g.add(led);
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(cw - p * 2, Math.min(0.9, H * 0.4)), glow);
+      pool.position.set(x, H - p - Math.min(0.45, H * 0.2), 0.008);  // on the back panel, and moves with it
+      pool.userData.stage = BODY;
+      g.add(pool);
+    }
+    this.cabinetLights.push({ strip, glow, always: doors === "none" });
+  }
+
+  _glow() {
+    const k = ease(this.doorT), lines = this.mode === "lines";
+    (this.cabinetLights || []).forEach(({ strip, glow, always }) => {
+      const on = always ? 1 : k;
+      strip.opacity = 0.15 + 0.85 * on;
+      glow.opacity = 0.55 * on;
+      strip.visible = glow.visible = !lines;
+    });
   }
 
   _label(text, pos) {
@@ -318,6 +544,7 @@ export class Viewer {
   _animateDoors(instant) {
     if (instant || REDUCED()) this.doorT = this.doorTarget;
     (this.doors || []).forEach((f) => f(ease(this.doorT)));
+    this._glow();
   }
 
   _resize() {
@@ -334,6 +561,12 @@ export class Viewer {
     const tick = (now) => {
       const dt = (now - last) / 1000;
       last = now;
+      if (this.assembly) this._stepAssembly(Math.min(dt, 0.1));  // a background tab must not skip ahead
+      if (this.explodeT !== this.explodeTarget) {
+        const step = dt / 0.6;
+        this.explodeT = this.explodeTarget > this.explodeT ? Math.min(1, this.explodeT + step) : Math.max(0, this.explodeT - step);
+        this._applyExplode();
+      }
       if (this.doorT !== this.doorTarget) {
         const step = dt / 0.7;
         this.doorT = this.doorTarget > this.doorT ? Math.min(1, this.doorT + step) : Math.max(0, this.doorT - step);
